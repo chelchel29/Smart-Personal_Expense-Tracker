@@ -1,5 +1,16 @@
 import { Stack } from "expo-router";
+import { ExpenseProvider } from "@/context/expense-context";
 
 export default function RootLayout() {
-  return <Stack screenOptions={{ headerShown: false }} />;
+  return (
+    <ExpenseProvider>
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="add-expense" />
+        <Stack.Screen name="add-income" />
+        <Stack.Screen name="budgets" />
+        <Stack.Screen name="calendar" />
+      </Stack>
+    </ExpenseProvider>
+  );
 }
