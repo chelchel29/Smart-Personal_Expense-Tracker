@@ -108,7 +108,9 @@ function CustomFooter() {
           </Pressable>
 
           {tabs.slice(2).map((tab) => {
-            const focused = pathname.startsWith(tab.path);
+            const focused =
+              pathname.startsWith(tab.path) ||
+              (tab.path === "/profile" && pathname.startsWith("/categories"));
 
             return (
               <Pressable
@@ -191,6 +193,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="statistics" />
       <Tabs.Screen name="transactions" />
       <Tabs.Screen name="profile" />
+      <Tabs.Screen name="categories" />
     </Tabs>
   );
 }

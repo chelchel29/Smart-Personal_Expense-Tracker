@@ -2,13 +2,31 @@ import { View, StyleSheet } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { getCategoryIcon } from "@/constants/category-icons";
 
+// Export this type for category-service.ts
+export type CategoryIconName = keyof typeof Ionicons.glyphMap;
+
 type Props = {
-  category: string;
+  category?: string;
+  icon?: CategoryIconName;
+  color?: string;
+  background?: string;
   size?: number;
 };
 
-export default function CategoryIcon({ category, size = 44 }: Props) {
-  const item = getCategoryIcon(category);
+export default function CategoryIcon({
+  category,
+  icon,
+  color,
+  background,
+  size = 44,
+}: Props) {
+  // Use saved icon/color/background when provided.
+  // Otherwise, resolve them from the category name.
+  const item = category ? getCategoryIcon(category) : null;
+
+  const iconName = icon ?? item?.icon ?? "pricetag-outline";
+  const iconColor = color ?? item?.color ?? "#E87AA4";
+  const iconBackground = background ?? item?.background ?? "#FFF5F9";
 
   return (
     <View
@@ -18,11 +36,15 @@ export default function CategoryIcon({ category, size = 44 }: Props) {
           width: size,
           height: size,
           borderRadius: size * 0.32,
-          backgroundColor: item.background,
+          backgroundColor: iconBackground,
         },
       ]}
     >
-      <Ionicons name={item.icon} size={size * 0.52} color={item.color} />
+      <Ionicons
+        name={iconName as CategoryIconName}
+        size={size * 0.52}
+        color={iconColor}
+      />
     </View>
   );
 }

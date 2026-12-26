@@ -1,10 +1,10 @@
-import { useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   View,
 } from "react-native";
@@ -15,6 +15,9 @@ import { Colors } from "../../theme/colors";
 import { useExpenses } from "../../context/expense-context";
 import { useRouter } from "expo-router";
 import { useProfile } from "@/context/profile-context";
+import { useCurrency } from "@/context/currency-context";
+import { useState } from "react";
+import { removeAccessToken } from "@/services/api";
 
 type MenuItemProps = {
   icon: keyof typeof Ionicons.glyphMap;
@@ -42,30 +45,77 @@ function MenuItem({ icon, title, onPress, last = false }: MenuItemProps) {
   );
 }
 
-function formatCurrency(amount: number) {
-  return `$${amount.toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+type Currency = "USD" | "MMK";
+
+function formatCurrencyFromMMK(
+  amountInMMK: number,
+  currency: Currency,
+  exchangeRate: number,
+) {
+  // ExpenseProvider stores all summary totals in MMK. Convert only for display.
+  const displayAmount =
+    currency === "USD" ? amountInMMK / exchangeRate : amountInMMK;
+
+  const formatted = displayAmount.toLocaleString("en-US", {
+    minimumFractionDigits: currency === "USD" ? 2 : 0,
+    maximumFractionDigits: currency === "USD" ? 2 : 0,
+  });
+
+  return currency === "USD" ? `$${formatted}` : `Ks ${formatted}`;
 }
 
 export default function ProfileScreen() {
-  const { balance, totalIncome, totalExpenses } = useExpenses();
+  const router = useRouter();
+  const { currency, exchangeRate, isCurrencyLoaded } = useCurrency();
+  const { balance, totalIncome, totalExpenses, refreshTransactions } =
+    useExpenses();
 
-  const [notifications, setNotifications] = useState(true);
+  const { profile, updateProfile, clearProfile } = useProfile();
 
-  const { profile } = useProfile();
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
 
-  console.log("PROFILE SCREEN DATA:", profile);
-
-  const userName = profile.fullName;
-  const userEmail = profile.email;
+  // These totals are already converted to MMK by ExpenseProvider.
+  // Display them in the user's selected app currency, matching Dashboard.
+  const formatSummary = (amountInMMK: number) =>
+    formatCurrencyFromMMK(amountInMMK, currency, exchangeRate);
 
   const comingSoon = (feature: string) => {
     Alert.alert(feature, "This feature will be available in a future update.");
   };
 
-  const handleLogout = () => {
+  async function performLogout() {
+    if (isLoggingOut) return;
+
+    try {
+      setIsLoggingOut(true);
+
+      // 1. Remove JWT token
+      await removeAccessToken();
+
+      // 2. Clear previous user's transactions
+      await refreshTransactions();
+
+      // 3. Clear profile from application memory
+      await clearProfile();
+
+      // 4. Return to Login
+      router.replace("/login");
+    } catch (error) {
+      Alert.alert(
+        "Logout Failed",
+        error instanceof Error
+          ? error.message
+          : "Unable to log out. Please try again.",
+      );
+    } finally {
+      setIsLoggingOut(false);
+    }
+  }
+
+  // Show logout confirmation
+  function handleLogout() {
+    if (isLoggingOut) return;
+
     Alert.alert("Log Out", "Are you sure you want to log out?", [
       {
         text: "Cancel",
@@ -74,13 +124,12 @@ export default function ProfileScreen() {
       {
         text: "Log Out",
         style: "destructive",
-        onPress: () =>
-          Alert.alert("Log Out", "Authentication is not connected yet."),
+        onPress: () => {
+          void performLogout();
+        },
       },
     ]);
-  };
-
-  const router = useRouter();
+  }
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top"]}>
@@ -99,20 +148,27 @@ export default function ProfileScreen() {
         <View style={styles.profileSection}>
           <View style={styles.avatarWrapper}>
             <View style={styles.avatar}>
-              <Ionicons name="person" size={65} color={Colors.primaryDark} />
+              {profile.profileImage ? (
+                <Image
+                  source={{ uri: profile.profileImage }}
+                  style={styles.avatarImage}
+                />
+              ) : (
+                <Ionicons name="person" size={65} color={Colors.primaryDark} />
+              )}
             </View>
 
             <Pressable
               style={styles.editAvatarButton}
-              onPress={() => comingSoon("Change Profile Picture")}
+              onPress={() => router.push("/edit-profile")}
             >
               <Ionicons name="pencil" size={19} color={Colors.primaryDark} />
             </Pressable>
           </View>
 
-          <Text style={styles.userName}>{userName}</Text>
+          <Text style={styles.userName}>{profile.fullName}</Text>
 
-          <Text style={styles.userEmail}>{userEmail}</Text>
+          <Text style={styles.userEmail}>{profile.email}</Text>
         </View>
 
         {/* Financial summary */}
@@ -127,10 +183,10 @@ export default function ProfileScreen() {
 
             <Text
               style={styles.summaryAmount}
-              numberOfLines={1}
+              numberOfLines={2}
               adjustsFontSizeToFit
             >
-              {formatCurrency(balance)}
+              {isCurrencyLoaded ? formatSummary(balance) : "Loading..."}
             </Text>
 
             <Text style={styles.summaryLabel}>Total Balance</Text>
@@ -143,10 +199,10 @@ export default function ProfileScreen() {
 
             <Text
               style={styles.summaryAmount}
-              numberOfLines={1}
+              numberOfLines={2}
               adjustsFontSizeToFit
             >
-              {formatCurrency(totalIncome)}
+              {isCurrencyLoaded ? formatSummary(totalIncome) : "Loading..."}
             </Text>
 
             <Text style={styles.summaryLabel}>Total Income</Text>
@@ -159,10 +215,10 @@ export default function ProfileScreen() {
 
             <Text
               style={styles.summaryAmount}
-              numberOfLines={1}
+              numberOfLines={2}
               adjustsFontSizeToFit
             >
-              {formatCurrency(totalExpenses)}
+              {isCurrencyLoaded ? formatSummary(totalExpenses) : "Loading..."}
             </Text>
 
             <Text style={styles.summaryLabel}>Total Expenses</Text>
@@ -178,49 +234,22 @@ export default function ProfileScreen() {
             onPress={() => router.push("/edit-profile")}
           />
 
-          <View style={[styles.menuItem, styles.menuBorder]}>
-            <Ionicons
-              name="notifications-outline"
-              size={25}
-              color={Colors.primaryDark}
-            />
-
-            <Text style={styles.menuText}>Notifications</Text>
-
-            <Switch
-              value={notifications}
-              onValueChange={setNotifications}
-              trackColor={{
-                false: Colors.border,
-                true: Colors.primary,
-              }}
-              thumbColor="#FFFFFF"
-              ios_backgroundColor={Colors.border}
-            />
-          </View>
-
-          <MenuItem
-            icon="stats-chart-outline"
-            title="Budget Settings"
-            onPress={() => comingSoon("Budget Settings")}
-          />
-
           <MenuItem
             icon="layers-outline"
             title="Categories"
-            onPress={() => comingSoon("Categories")}
+            onPress={() => router.push("/categories")}
           />
 
           <MenuItem
             icon="settings-outline"
             title="App Settings"
-            onPress={() => comingSoon("App Settings")}
+            onPress={() => router.push("/app-settings")}
           />
 
           <MenuItem
             icon="help-circle-outline"
             title="Help & Support"
-            onPress={() => comingSoon("Help & Support")}
+            onPress={() => router.push("/help&support")}
             last
           />
         </View>
@@ -231,12 +260,20 @@ export default function ProfileScreen() {
           style={({ pressed }) => [
             styles.logoutButton,
             pressed && styles.menuPressed,
+            isLoggingOut && { opacity: 0.6 },
           ]}
           onPress={handleLogout}
+          disabled={isLoggingOut}
         >
-          <Ionicons name="log-out-outline" size={27} color={Colors.expense} />
+          {isLoggingOut ? (
+            <ActivityIndicator color={Colors.expense} />
+          ) : (
+            <Ionicons name="log-out-outline" size={27} color={Colors.expense} />
+          )}
 
-          <Text style={styles.logoutText}>Log Out</Text>
+          <Text style={styles.logoutText}>
+            {isLoggingOut ? "Logging Out..." : "Log Out"}
+          </Text>
         </Pressable>
 
         {/* Footer */}
@@ -368,7 +405,8 @@ const styles = StyleSheet.create({
   },
 
   summaryAmount: {
-    fontSize: 16,
+    fontSize: 12,
+    lineHeight: 18,
     fontWeight: "700",
     color: Colors.text,
     width: "100%",
@@ -475,5 +513,11 @@ const styles = StyleSheet.create({
   versionText: {
     fontSize: 10,
     color: Colors.placeholder,
+  },
+
+  avatarImage: {
+    width: "100%",
+    height: "100%",
+    borderRadius: 54,
   },
 });

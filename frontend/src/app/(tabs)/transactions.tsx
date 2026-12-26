@@ -17,7 +17,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useExpenses, type Transaction } from "@/context/expense-context";
 import { router } from "expo-router";
-import CategoryIcon from "@/components/category-icon";
+import { useCategories } from "@/hooks/use-categories";
 
 const C = {
   background: "#FFF5F9",
@@ -48,17 +48,16 @@ const MONTHS = [
   "Dec",
 ];
 
-function money(amount: number) {
-  return (
-    "$" +
-    Math.abs(amount).toLocaleString("en-US", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })
-  );
+function money(amount: number, currency: Transaction["currency"]) {
+  const formatted = Math.abs(amount).toLocaleString("en-US", {
+    minimumFractionDigits: currency === "USD" ? 2 : 0,
+    maximumFractionDigits: currency === "USD" ? 2 : 0,
+  });
+
+  return currency === "USD" ? `$${formatted}` : `Ks ${formatted}`;
 }
-function signed(amount: number) {
-  return (amount < 0 ? "−" : amount > 0 ? "+" : "") + money(amount);
+function signed(amount: number, currency: Transaction["currency"]) {
+  return (amount < 0 ? "−" : amount > 0 ? "+" : "") + money(amount, currency);
 }
 function net(item: Transaction) {
   return item.type === "income" ? item.amount : -item.amount;
@@ -119,12 +118,23 @@ function dateLabel(date: Date | null) {
 type Group = {
   key: string;
   date: Date | null;
-  total: number;
+  totals: Record<Transaction["currency"], number>;
   data: Transaction[];
 };
 
 export default function TransactionsScreen() {
   const { transactions, updateTransaction, deleteTransaction } = useExpenses();
+
+  // Fetch categories from the backend
+  const { categories: expenseCategories } = useCategories("expense");
+  const { categories: incomeCategories } = useCategories("income");
+
+  // Combine expense and income categories
+  const allCategories = useMemo(
+    () => [...expenseCategories, ...incomeCategories],
+    [expenseCategories, incomeCategories],
+  );
+
   const [filter, setFilter] = useState<Filter>("All");
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All");
@@ -269,11 +279,16 @@ export default function TransactionsScreen() {
       const key = d ? dayKey(d) : "unknown";
       let group = groups.get(key);
       if (!group) {
-        group = { key, date: d, total: 0, data: [] };
+        group = {
+          key,
+          date: d,
+          totals: { USD: 0, MMK: 0 },
+          data: [],
+        };
         groups.set(key, group);
       }
       group.data.push(item);
-      group.total += net(item);
+      group.totals[item.currency] += net(item);
     }
     return [...groups.values()].sort(
       (a, b) =>
@@ -291,8 +306,18 @@ export default function TransactionsScreen() {
     setCategory("All");
     setMonth("All");
   }
+
   function renderRow(item: Transaction, last: boolean) {
     const isIncome = item.type === "income";
+
+    // Match category name AND type.
+    // This is important because both income and expense
+    // categories can have the name "Others".
+    const categoryInfo = allCategories.find(
+      (category) =>
+        category.name === item.category && category.type === item.type,
+    );
+
     return (
       <Pressable
         accessibilityRole="button"
@@ -304,11 +329,30 @@ export default function TransactionsScreen() {
           pressed && { opacity: 0.65 },
         ]}
       >
-        <CategoryIcon category={item.category} size={40} />
+        {/* Backend category icon */}
+        <View
+          style={[
+            s.categoryIcon,
+            {
+              backgroundColor: categoryInfo?.background ?? C.soft,
+            },
+          ]}
+        >
+          <Ionicons
+            name={
+              (categoryInfo?.icon ??
+                "wallet-outline") as keyof typeof Ionicons.glyphMap
+            }
+            size={21}
+            color={categoryInfo?.color ?? C.muted}
+          />
+        </View>
+
         <View style={s.rowDetails}>
           <Text style={s.rowTitle} numberOfLines={1}>
             {item.title || item.category}
           </Text>
+
           <Text style={s.small} numberOfLines={1}>
             {item.title && item.title !== item.category
               ? item.category
@@ -317,18 +361,21 @@ export default function TransactionsScreen() {
                 : "Expense"}
           </Text>
         </View>
+
         <Text
           style={[s.amount, { color: isIncome ? C.income : C.expense }]}
           numberOfLines={1}
           adjustsFontSizeToFit
           minimumFontScale={0.7}
         >
-          {signed(net(item))}
+          {signed(net(item), item.currency)}
         </Text>
+
         <Ionicons name="chevron-forward" size={15} color={C.muted} />
       </Pressable>
     );
   }
+
   return (
     <SafeAreaView style={s.safe} edges={["top", "left", "right"]}>
       <View style={s.content}>
@@ -398,7 +445,7 @@ export default function TransactionsScreen() {
         <SectionList
           style={s.list}
           sections={sections}
-          keyExtractor={(item) => item.id}
+          keyExtractor={(item) => String(item.id)}
           stickySectionHeadersEnabled={false}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
@@ -406,20 +453,17 @@ export default function TransactionsScreen() {
           renderSectionHeader={({ section }) => (
             <View style={s.dateHeader}>
               <Text style={s.dateTitle}>{dateLabel(section.date)}</Text>
-              <Text
-                style={[
-                  s.daily,
-                  {
-                    color:
-                      section.total < 0
-                        ? C.expense
-                        : section.total > 0
-                          ? C.income
-                          : C.muted,
-                  },
-                ]}
-              >
-                {signed(section.total)}
+              <Text style={[s.daily, { color: C.muted }]}>
+                {[
+                  section.totals.MMK !== 0
+                    ? signed(section.totals.MMK, "MMK")
+                    : null,
+                  section.totals.USD !== 0
+                    ? signed(section.totals.USD, "USD")
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join("  · ") || "Ks 0"}
               </Text>
             </View>
           )}
@@ -571,7 +615,10 @@ export default function TransactionsScreen() {
                     onChangeText={setEditTitle}
                     maxLength={100}
                   />
-                  <Text style={s.label}>Amount ($)</Text>
+                  <Text style={s.label}>
+                    Amount (
+                    {selected.currency === "USD" ? "USD ($)" : "MMK (Ks)"})
+                  </Text>
                   <TextInput
                     editable={!busy}
                     style={s.editInput}
@@ -597,7 +644,8 @@ export default function TransactionsScreen() {
                     placeholderTextColor={C.muted}
                   />
                   <Text style={[s.small, { marginTop: 12 }]}>
-                    Transaction type stays {selected.type}.
+                    Transaction type and currency ({selected.currency}) stay
+                    unchanged.
                   </Text>
                 </ScrollView>
               ) : (
@@ -611,12 +659,16 @@ export default function TransactionsScreen() {
                       },
                     ]}
                   >
-                    {signed(net(selected))}
+                    {signed(net(selected), selected.currency)}
                   </Text>
                   {[
                     ["Title", selected.title],
                     ["Type", selected.type === "income" ? "Income" : "Expense"],
                     ["Category", selected.category],
+                    [
+                      "Currency",
+                      selected.currency === "USD" ? "USD ($)" : "MMK (Ks)",
+                    ],
                     [
                       "Date",
                       parseDate(selected.date)?.toLocaleDateString("en-GB", {

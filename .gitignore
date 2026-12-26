@@ -6,16 +6,23 @@
 # Node.js dependencies
 node_modules/
 
+# Expo and React Native
+.expo/
+.expo-shared/
+expo-env.d.ts
+web-build/
+
+# TypeScript
+*.tsbuildinfo
+
 # Python
 __pycache__/
 *.pyc
+*.pyo
 venv/
 .venv/
-
-# Flutter and Dart
-.dart_tool/
-.flutter-plugins
-.flutter-plugins-dependencies
+.pytest_cache/
+.mypy_cache/
 
 # Build files
 build/
@@ -43,3 +50,4 @@ Thumbs.db
 *.key
 *.jks
 *.keystore
+*.p12

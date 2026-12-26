@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -7,33 +7,27 @@ import {
   ScrollView,
   StyleSheet,
   Alert,
+  ActivityIndicator,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { Colors } from "@/theme/colors";
 import { useExpenses } from "@/context/expense-context";
 import CategoryIcon from "@/components/category-icon";
-
-const categories = [
-  { name: "Shopping" },
-  { name: "Food" },
-  { name: "Phone" },
-  { name: "Entertainment" },
-  { name: "Education" },
-  { name: "Beauty" },
-  { name: "Sports" },
-  { name: "Social" },
-  { name: "Transportation" },
-];
+import { useCurrency } from "@/context/currency-context";
+import { useCategories } from "@/hooks/use-categories";
 
 type Operator = "+" | "−" | "×" | "÷";
 
 export default function AddExpenseScreen() {
   const [amount, setAmount] = useState("0");
   const [title, setTitle] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("Food");
+  const [selectedCategory, setSelectedCategory] = useState("");
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [showCalculator, setShowCalculator] = useState(false);
+
+  const { categories, loading, error } = useCategories("expense");
+
   // Calculator states
   const [storedValue, setStoredValue] = useState<number | null>(null);
   const [operator, setOperator] = useState<Operator | null>(null);
@@ -41,11 +35,32 @@ export default function AddExpenseScreen() {
 
   const { addExpense } = useExpenses();
 
+  const { currency: defaultCurrency } = useCurrency();
+
+  const [transactionCurrency, setTransactionCurrency] = useState<"USD" | "MMK">(
+    defaultCurrency,
+  );
+
+  const [exchangeRate, setExchangeRate] = useState("2100");
+
   const dateText = [
     selectedDate.getFullYear(),
     String(selectedDate.getMonth() + 1).padStart(2, "0"),
     String(selectedDate.getDate()).padStart(2, "0"),
   ].join("-");
+
+  useEffect(() => {
+    if (categories.length === 0) {
+      setSelectedCategory("");
+      return;
+    }
+
+    setSelectedCategory((current) =>
+      categories.some((item) => item.name === current)
+        ? current
+        : categories[0].name,
+    );
+  }, [categories]);
 
   // Calculator number input
   function handleNumber(value: string) {
@@ -112,8 +127,16 @@ export default function AddExpenseScreen() {
 
   // Backspace
   function handleBackspace() {
-    if (startNewNumber) return;
+    // If an operator was just selected,
+    // cancel the operator and return to editing the first number.
+    if (startNewNumber) {
+      setOperator(null);
+      setStoredValue(null);
+      setStartNewNumber(false);
+      return;
+    }
 
+    // Delete the last digit
     if (amount.length <= 1 || (amount.length === 2 && amount.startsWith("-"))) {
       setAmount("0");
     } else {
@@ -158,10 +181,30 @@ export default function AddExpenseScreen() {
       return;
     }
 
+    if (!selectedCategory) {
+      Alert.alert("Select Category", "Please select an expense category.");
+      return;
+    }
+
     try {
+      const rate = Number(exchangeRate);
+
+      if (
+        transactionCurrency === "USD" &&
+        (!Number.isFinite(rate) || rate <= 0)
+      ) {
+        Alert.alert(
+          "Invalid Exchange Rate",
+          "Please enter a valid USD to MMK exchange rate.",
+        );
+        return;
+      }
+
       await addExpense({
         title: title.trim() || selectedCategory,
         amount: finalAmount,
+        currency: transactionCurrency,
+        exchangeRate: transactionCurrency === "USD" ? rate : 1,
         category: selectedCategory,
         date: dateText,
       });
@@ -225,49 +268,98 @@ export default function AddExpenseScreen() {
         contentContainerStyle={styles.categoryContent}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.categoryGrid}>
-          {categories.map((category) => {
-            const selected = selectedCategory === category.name;
+        {loading ? (
+          <ActivityIndicator size="large" color={Colors.primary} />
+        ) : error ? (
+          <View>
+            <Text>{error}</Text>
+          </View>
+        ) : categories.length === 0 ? (
+          <Text>No expense categories available.</Text>
+        ) : (
+          <View style={styles.categoryGrid}>
+            {categories.map((category) => {
+              const selected = selectedCategory === category.name;
 
-            return (
-              <Pressable
-                key={category.name}
-                onPress={() => {
-                  setSelectedCategory(category.name);
-                  setShowCalculator(true);
-                }}
-                style={[
-                  styles.categoryCard,
-                  selected && styles.selectedCategory,
-                ]}
-              >
-                {selected && (
-                  <View style={styles.checkBadge}>
-                    <Text style={styles.checkText}>✓</Text>
-                  </View>
-                )}
-
-                <CategoryIcon category={category.name} size={42} />
-
-                <Text
-                  style={styles.categoryName}
-                  numberOfLines={2}
-                  adjustsFontSizeToFit
+              return (
+                <Pressable
+                  key={category.id}
+                  onPress={() => {
+                    setSelectedCategory(category.name);
+                    setShowCalculator(true);
+                  }}
+                  style={[
+                    styles.categoryCard,
+                    selected && styles.selectedCategory,
+                  ]}
                 >
-                  {category.name}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+                  {selected && (
+                    <View style={styles.checkBadge}>
+                      <Text style={styles.checkText}>✓</Text>
+                    </View>
+                  )}
+
+                  <CategoryIcon
+                    icon={category.icon}
+                    color={category.color}
+                    background={category.background}
+                    size={42}
+                  />
+
+                  <Text style={styles.categoryName}>{category.name}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
       </ScrollView>
 
       {/* Calculator Section */}
       {showCalculator && (
         <View style={styles.calculator}>
+          {/* Currency Selector */}
+          <View style={styles.currencySelector}>
+            <Pressable
+              style={[
+                styles.currencyOption,
+                transactionCurrency === "MMK" && styles.currencySelected,
+              ]}
+              onPress={() => setTransactionCurrency("MMK")}
+            >
+              <Text style={styles.currencyOptionText}>🇲🇲 MMK</Text>
+            </Pressable>
+
+            <Pressable
+              style={[
+                styles.currencyOption,
+                transactionCurrency === "USD" && styles.currencySelected,
+              ]}
+              onPress={() => setTransactionCurrency("USD")}
+            >
+              <Text style={styles.currencyOptionText}>🇺🇸 USD</Text>
+            </Pressable>
+          </View>
+
+          {transactionCurrency === "USD" && (
+            <View style={styles.exchangeRateContainer}>
+              <Text style={styles.exchangeRateLabel}>
+                Exchange rate (1 USD = MMK)
+              </Text>
+
+              <TextInput
+                style={styles.exchangeRateInput}
+                value={exchangeRate}
+                onChangeText={setExchangeRate}
+                keyboardType="decimal-pad"
+                placeholder="Enter exchange rate"
+              />
+            </View>
+          )}
           {/* Amount Display */}
           <View style={styles.amountDisplay}>
-            <Text style={styles.amountSymbol}>$</Text>
+            <Text style={styles.amountSymbol}>
+              {transactionCurrency === "USD" ? "$" : "Ks"}
+            </Text>
             <Text
               style={styles.amountValue}
               numberOfLines={1}
@@ -523,5 +615,51 @@ const styles = StyleSheet.create({
   actionSave: {
     backgroundColor: Colors.primary,
     width: "49%",
+  },
+
+  currencySelector: {
+    flexDirection: "row",
+    gap: 10,
+  },
+
+  currencyOption: {
+    flex: 1,
+    paddingVertical: 10,
+    alignItems: "center",
+    borderRadius: 10,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+
+  currencySelected: {
+    backgroundColor: "#F8EAF0",
+    borderColor: Colors.primary,
+  },
+
+  currencyOptionText: {
+    fontSize: 14,
+    fontWeight: "bold",
+    color: Colors.text,
+  },
+
+  exchangeRateContainer: {
+    backgroundColor: Colors.surface,
+    borderRadius: 10,
+    padding: 10,
+    gap: 6,
+  },
+
+  exchangeRateLabel: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+  },
+
+  exchangeRateInput: {
+    fontSize: 16,
+    color: Colors.inputText,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+    paddingVertical: 6,
   },
 });

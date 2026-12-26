@@ -6,6 +6,7 @@ import {
   ScrollView,
   StyleSheet,
   Modal,
+  ActivityIndicator,
   useWindowDimensions,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -15,8 +16,9 @@ import Svg, { Circle, Text as SvgText } from "react-native-svg";
 import { Colors } from "@/theme/colors";
 import { useExpenses } from "@/context/expense-context";
 import CategoryIcon from "@/components/category-icon";
-
+import { useCurrency } from "@/context/currency-context";
 type StatisticsType = "expense" | "income" | "budget";
+type Currency = "USD" | "MMK";
 
 const MONTHS = [
   "January",
@@ -95,11 +97,21 @@ function parseDate(value: string): Date | null {
 
 // CURRENCY FORMAT
 
-function formatCurrency(amount: number) {
-  return `$${amount.toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+function convertFromMMK(
+  amount: number,
+  currency: "USD" | "MMK",
+  exchangeRate: number,
+) {
+  return currency === "USD" ? amount / exchangeRate : amount;
+}
+
+function formatCurrency(amount: number, currency: "USD" | "MMK") {
+  const formatted = amount.toLocaleString("en-US", {
+    minimumFractionDigits: currency === "USD" ? 2 : 0,
+    maximumFractionDigits: currency === "USD" ? 2 : 0,
+  });
+
+  return currency === "USD" ? `$${formatted}` : `Ks ${formatted}`;
 }
 
 // DONUT CHART
@@ -110,7 +122,15 @@ type ChartItem = {
   color: string;
 };
 
-function DonutChart({ data, total }: { data: ChartItem[]; total: number }) {
+function DonutChart({
+  data,
+  total,
+  currency,
+}: {
+  data: ChartItem[];
+  total: number;
+  currency: Currency;
+}) {
   const { width } = useWindowDimensions();
 
   const size = Math.min(width - 90, 310);
@@ -214,7 +234,7 @@ function DonutChart({ data, total }: { data: ChartItem[]; total: number }) {
         </Text>
 
         <Text style={styles.chartTotal} numberOfLines={1} adjustsFontSizeToFit>
-          {formatCurrency(total)}
+          {formatCurrency(total, currency)}
         </Text>
       </View>
 
@@ -257,6 +277,12 @@ function DonutChart({ data, total }: { data: ChartItem[]; total: number }) {
 
 export default function StatisticsScreen() {
   const { transactions } = useExpenses();
+  const { currency, exchangeRate, isCurrencyLoaded } = useCurrency();
+  const currentExchangeRate = Number(exchangeRate);
+  const safeExchangeRate =
+    Number.isFinite(currentExchangeRate) && currentExchangeRate > 0
+      ? currentExchangeRate
+      : 2100;
 
   const [activeType, setActiveType] = useState<StatisticsType>("expense");
 
@@ -290,32 +316,51 @@ export default function StatisticsScreen() {
     (item) => item.type === activeType,
   );
 
-  // TOTAL AMOUNT
+  // CONVERT EACH TRANSACTION TO MMK BEFORE SUMMING.
+  // New transactions store their own currency and exchange rate.
+  // Older records without currency metadata are treated as MMK.
+  const getAmountInMMK = (item: (typeof transactions)[number]) => {
+    const saved = item as typeof item & {
+      currency?: Currency;
+      exchangeRate?: number | string;
+    };
+    const amount = Number(item.amount) || 0;
 
-  const total = filteredTransactions.reduce(
-    (sum, item) => sum + item.amount,
+    if (saved.currency === "USD") {
+      const transactionRate = Number(saved.exchangeRate);
+      const rate =
+        Number.isFinite(transactionRate) && transactionRate > 0
+          ? transactionRate
+          : safeExchangeRate;
+      return amount * rate;
+    }
+
+    return amount;
+  };
+
+  // TOTAL AMOUNT (converted to the app's selected currency)
+  const totalInMMK = filteredTransactions.reduce(
+    (sum, item) => sum + getAmountInMMK(item),
     0,
   );
+  const total = convertFromMMK(totalInMMK, currency, safeExchangeRate);
 
-  // GROUP BY CATEGORY
+  // GROUP BY CATEGORY (also converted from MMK)
+  const categoryTotalsInMMK = filteredTransactions.reduce<
+    Record<string, number>
+  >((result, item) => {
+    const category = item.category || "Other";
+    result[category] = (result[category] || 0) + getAmountInMMK(item);
+    return result;
+  }, {});
 
-  const categoryData = Object.values(
-    filteredTransactions.reduce<Record<string, ChartItem>>((result, item) => {
-      const category = item.category;
-
-      if (!result[category]) {
-        result[category] = {
-          category,
-          amount: 0,
-          color: getCategoryColor(category),
-        };
-      }
-
-      result[category].amount += item.amount;
-
-      return result;
-    }, {}),
-  ).sort((a, b) => b.amount - a.amount);
+  const categoryData: ChartItem[] = Object.entries(categoryTotalsInMMK)
+    .map(([category, amountInMMK]) => ({
+      category,
+      amount: convertFromMMK(amountInMMK, currency, safeExchangeRate),
+      color: getCategoryColor(category),
+    }))
+    .sort((a, b) => b.amount - a.amount);
 
   // MONTH LABEL
 
@@ -343,6 +388,17 @@ export default function StatisticsScreen() {
     setSelectedMonth(new Date());
     setPickerYear(new Date().getFullYear());
     setShowMonthPicker(false);
+  }
+
+  // Wait until the saved currency preference has loaded.
+  if (!isCurrencyLoaded) {
+    return (
+      <SafeAreaView style={styles.safeArea} edges={["top"]}>
+        <View style={styles.loading}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+        </View>
+      </SafeAreaView>
+    );
   }
 
   // SCREEN UI
@@ -441,7 +497,11 @@ export default function StatisticsScreen() {
                 <>
                   {/* DONUT CHART */}
 
-                  <DonutChart data={categoryData} total={total} />
+                  <DonutChart
+                    data={categoryData}
+                    total={total}
+                    currency={currency}
+                  />
 
                   {/* CATEGORY LIST */}
 
@@ -473,7 +533,7 @@ export default function StatisticsScreen() {
                           </Text>
 
                           <Text style={styles.categoryAmount}>
-                            {formatCurrency(item.amount)}
+                            {formatCurrency(item.amount, currency)}
                           </Text>
                         </View>
                       );
@@ -526,7 +586,7 @@ export default function StatisticsScreen() {
                 numberOfLines={1}
                 adjustsFontSizeToFit
               >
-                {formatCurrency(total)}
+                {formatCurrency(total, currency)}
               </Text>
             </View>
           </>
@@ -632,6 +692,12 @@ export default function StatisticsScreen() {
 }
 
 const styles = StyleSheet.create({
+  loading: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
   safeArea: {
     flex: 1,
     backgroundColor: "#FFF3F7",
